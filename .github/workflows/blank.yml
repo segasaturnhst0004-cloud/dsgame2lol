@@ -64,9 +64,8 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-                   <?xml version="1.0" encoding="utf-8"?>
+                  python3 - << 'PYEOF'
+          xml = '''<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://android.com">
               <application
                   android:label="엄청난 서정윤깨기"
@@ -84,8 +83,11 @@ jobs:
                   </activity>
               </application>
           </manifest>
-
-          EOF
+          '''
+          import textwrap
+          with open('app/src/main/AndroidManifest.xml', 'w', encoding='utf-8') as f:
+              f.write(textwrap.dedent(xml).strip() + '\n')
+          PYEOF
 
           cat << 'EOF' > app/src/main/java/com/seojungyoon/breakout/MainActivity.java
           package com.seojungyoon.breakout;

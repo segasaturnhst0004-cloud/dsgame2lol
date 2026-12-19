@@ -13,9 +13,6 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Generate Android App Project
         run: |
           mkdir -p app/src/main/assets app/src/main/res/drawable app/src/main/java/com/seojungyoon/breakout

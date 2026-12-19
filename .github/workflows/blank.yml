@@ -113,7 +113,7 @@ jobs:
             if ! command -v ffmpeg >/dev/null 2>&1; then
               apt-get update && apt-get install -y ffmpeg
             fi
-            ffmpeg -y -i "$BGM_FILE" -ac 1 -ar 8000 -sample_fmt s16 bgm.mp3
+            ffmpeg -y -i "$BGM_FILE" -ac 1 -ar 8000 -sample_fmt s16 bgm_ds.wav
 
           else
             python3 - << 'PYWAV'

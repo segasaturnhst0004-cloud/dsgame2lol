@@ -113,7 +113,8 @@ jobs:
             if ! command -v ffmpeg >/dev/null 2>&1; then
               apt-get update && apt-get install -y ffmpeg
             fi
-            ffmpeg -y -i "$BGM_FILE" -ac 1 -ar 11025 -sample_fmt s16 bgm_ds.wav
+            ffmpeg -y -i "$BGM_FILE" -ac 1 -ar 8000 -sample_fmt s16 bgm.mp3
+
           else
             python3 - << 'PYWAV'
           import wave, struct
@@ -561,6 +562,8 @@ jobs:
           EOF
 
           cd ds_project
+          sed -i 's|-lnds9|-lmm9 -lnds9|' Makefile
+
           ICON_FILE=$(find .. -maxdepth 2 -iname "*icon*.png" -not -path '*/.*' -not -path '../ds_project*' | head -n 1)
           if [ -n "$ICON_FILE" ]; then
             cp "$ICON_FILE" icon.png

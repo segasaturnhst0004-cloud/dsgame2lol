@@ -66,6 +66,7 @@ jobs:
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
+                   <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://android.com">
               <application
                   android:label="엄청난 서정윤깨기"
@@ -83,6 +84,7 @@ jobs:
                   </activity>
               </application>
           </manifest>
+
           EOF
 
           cat << 'EOF' > app/src/main/java/com/seojungyoon/breakout/MainActivity.java

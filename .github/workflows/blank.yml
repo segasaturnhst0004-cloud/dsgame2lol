@@ -1,600 +1,362 @@
-name: Build NDS Breakout Game
+name: Build Android APK
 on: [push]
 
 jobs:
-  build:
+  build-apk:
     runs-on: ubuntu-latest
-    container:
-      image: devkitpro/devkitarm:latest
-      options: --user root
     steps:
       - uses: actions/checkout@v5
-      - name: Build Breakout Game with BGM
+
+      - name: Set up JDK 17 and Android SDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate Android App Project
         run: |
-          export DEVKITPRO=/opt/devkitpro
-          export DEVKITARM=${DEVKITPRO}/devkitARM
-          export PATH=${DEVKITARM}/bin:${DEVKITPRO}/tools/bin:$PATH
+          mkdir -p app/src/main/assets app/src/main/res/drawable app/src/main/java/com/seojungyoon/breakout
 
-          python3 - << 'PYEOF'
-          import os, zlib, struct
-
-          def read_png(path):
-              with open(path, 'rb') as f: d = f.read()
-              pos, idat, plte = 8, bytearray(), b''
-              w = h = bd = ct = 0
-              while pos < len(d):
-                  ln, tp = struct.unpack('>I4s', d[pos:pos+8])
-                  c = d[pos+8:pos+8+ln]; pos += 12 + ln
-                  if tp == b'IHDR': w, h, bd, ct = struct.unpack('>IIBB', c[:10])
-                  elif tp == b'PLTE': plte = c
-                  elif tp == b'IDAT': idat.extend(c)
-              bpp = 3 if ct == 2 else (4 if ct == 6 else 1)
-              raw = zlib.decompress(bytes(idat))
-              st = w * bpp; rows, prev, idx = [], bytearray(st), 0
-              for y in range(h):
-                  ft = raw[idx]; idx += 1
-                  row = bytearray(raw[idx:idx+st]); idx += st
-                  for i in range(st):
-                      a = row[i-bpp] if i >= bpp else 0
-                      b = prev[i]
-                      c = prev[i-bpp] if i >= bpp else 0
-                      if ft == 1: row[i] = (row[i] + a) & 255
-                      elif ft == 2: row[i] = (row[i] + b) & 255
-                      elif ft == 3: row[i] = (row[i] + ((a + b) >> 1)) & 255
-                      elif ft == 4:
-                          p = a + b - c
-                          pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                          pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
-                          row[i] = (row[i] + pr) & 255
-                  rows.append(row); prev = row
-              rgba = []
-              for y in range(h):
-                  line = []; src = rows[y]
-                  for x in range(w):
-                      ox = x * bpp
-                      if ct == 3:
-                          pi = src[ox] * 3
-                          rgb = tuple(plte[pi:pi+3]) if pi + 3 <= len(plte) else (255, 255, 255)
-                          line.append((rgb[0], rgb[1], rgb[2], 255))
-                      elif ct == 6:
-                          line.append((src[ox], src[ox+1], src[ox+2], src[ox+3]))
-                      else:
-                          line.append((src[ox], src[ox+1], src[ox+2], 255))
-                  rgba.append(line)
-              return w, h, rgba
-
-          def save_png(path, nw, nh, transp_white=False):
-              if not os.path.exists(path): return
-              w, h, rgba = read_png(path)
-              out = bytearray()
-              for ny in range(nh):
-                  out.append(0)
-                  oy = min(h - 1, int(ny * h / nh))
-                  for nx in range(nw):
-                      ox = min(w - 1, int(nx * w / nw))
-                      r, g, b, a = rgba[oy][ox]
-                      if transp_white and (a < 128 or (r >= 245 and g >= 245 and b >= 245)):
-                          out.extend(b'\xff\x00\xff')
-                      else:
-                          if transp_white and r == 255 and g == 0 and b == 255: g = 1
-                          out.extend(b'\xff\xff\xff' if a < 128 else bytes((r, g, b)))
-              mk = lambda t, b: struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b) & 0xffffffff)
-              ihdr = struct.pack('>IIBBBBB', nw, nh, 8, 2, 0, 0, 0)
-              with open(path, 'wb') as f:
-                  f.write(b'\x89PNG\r\n\x1a\n' + mk(b'IHDR', ihdr) + mk(b'IDAT', zlib.compress(bytes(out))) + mk(b'IEND', b''))
-
-          for f in ['poster.png', 'stage_bg.png', 'play_bg.png', 'win.png', 'lose.png']:
-              save_png(f, 256, 192, False)
-          for i in range(1, 11):
-              save_png(f'st{i}.png', 120, 120, False)
-          for f in ['btn_open.png', 'btn_lock.png']:
-              save_png(f, 32, 32, False)
-          for f in ['brick1.png', 'brick1_ball.png', 'brick2.png', 'brick2_ball.png']:
-              save_png(f, 24, 12, False)
-          save_png('paddle.png', 48, 12, True)
-          save_png('icon.png', 32, 32, False)
-          PYEOF
-
-          cp -r /opt/devkitpro/examples/nds/templates/arm9 ./ds_project
-          rm -rf ds_project/source/*
-          mkdir -p ds_project/data
-
-          for img in poster stage_bg play_bg win lose st1 st2 st3 st4 st5 st6 st7 st8 st9 st10 brick1 brick1_ball brick2 brick2_ball; do
-            grit ${img}.png -gb -gB16 -gT! -p! -ftc -o ds_project/source/${img}
-          done
-          for spr in btn_open btn_lock; do
-            grit ${spr}.png -gb -gB16 -gT! -p! -ftc -o ds_project/source/${spr}
-          done
-          grit paddle.png -gb -gB16 -gTFF00FF -p! -ftc -o ds_project/source/paddle
-
-          # BGM 전체 곡 경량 압축 변환 (11025Hz 모노 WAV -> maxmod 사운드뱅크)
-          BGM_FILE=$(find . -maxdepth 1 \( -iname "*bgm*.mp3" -o -iname "*bgm*.ogg" -o -iname "*bgm*.wav" -o -iname "*.mp3" -o -iname "*.ogg" \) | head -n 1)
+          cp *.png app/src/main/assets/ 2>/dev/null || true
+          BGM_FILE=$(find . -maxdepth 1 \( -iname "*bgm*.mp3" -o -iname "*bgm*.ogg" -o -iname "*bgm*.wav" \) | head -n 1)
           if [ -n "$BGM_FILE" ]; then
-            if ! command -v ffmpeg >/dev/null 2>&1; then
-              apt-get update && apt-get install -y ffmpeg
-            fi
-            ffmpeg -y -i "$BGM_FILE" -ac 1 -ar 5512 -sample_fmt s16 bgm_ds.wav
-
-          else
-            python3 - << 'PYWAV'
-          import wave, struct
-          with wave.open('bgm_ds.wav', 'w') as w:
-              w.setnchannels(1); w.setsampwidth(2); w.setframerate(11025)
-              w.writeframes(struct.pack('<h', 0) * 11025)
-          PYWAV
+            cp "$BGM_FILE" app/src/main/assets/bgm_music
           fi
-          mmutil bgm_ds.wav -ods_project/data/soundbank.bin -hds_project/source/soundbank.h
 
-          cat << 'EOF' > ds_project/source/main.c
-          #include <nds.h>
-          #include <maxmod9.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include "soundbank.h"
-          #include "soundbank_bin.h"
-          #include "poster.h"
-          #include "stage_bg.h"
-          #include "play_bg.h"
-          #include "win.h"
-          #include "lose.h"
-          #include "btn_open.h"
-          #include "btn_lock.h"
-          #include "paddle.h"
-          #include "brick1.h"
-          #include "brick1_ball.h"
-          #include "brick2.h"
-          #include "brick2_ball.h"
-          #include "st1.h"
-          #include "st2.h"
-          #include "st3.h"
-          #include "st4.h"
-          #include "st5.h"
-          #include "st6.h"
-          #include "st7.h"
-          #include "st8.h"
-          #include "st9.h"
-          #include "st10.h"
+          if [ -f "app_icon.png" ]; then
+            cp app_icon.png app/src/main/res/drawable/app_icon.png
+          elif [ -f "icon.png" ]; then
+            cp icon.png app/src/main/res/drawable/app_icon.png
+          else
+            cp poster.png app/src/main/res/drawable/app_icon.png
+          fi
 
-          #define STATE_TITLE 0
-          #define STATE_PLAY  1
-          #define STATE_WIN   2
-          #define STATE_LOSE  3
-          #define MAX_BALLS   16
+          cat << 'EOF' > settings.gradle
+          rootProject.name = "SeojungyoonBreakout"
+          include ':app'
+          EOF
 
-          typedef struct {
-              float x, y, vx, vy;
-              bool active, stuck;
-          } Ball;
-
-          int state = STATE_TITLE;
-          int curStage = 1;
-          int unlocked = 1;
-          int lives = 3;
-          int timer = 0;
-          int saveFlash = 0;
-          int bgmLoopTimer = 0;
-          float padX = 104.0f;
-
-          int bricks[10][5];
-          Ball balls[MAX_BALLS];
-
-          int bgM, bgS;
-          u16 *gPad, *gBallSpr[MAX_BALLS];
-
-          const unsigned int* stBmps[10] = {
-              st1Bitmap, st2Bitmap, st3Bitmap, st4Bitmap, st5Bitmap,
-              st6Bitmap, st7Bitmap, st8Bitmap, st9Bitmap, st10Bitmap
-          };
-
-          void saveProgress(void) {
-              u8 buf[8] = { 'S', 'J', 'Y', '2', (u8)unlocked, 0, 0, 0 };
-              cardWriteEeprom(0, buf, 8, 1);
-              saveFlash = 45;
+          cat << 'EOF' > build.gradle
+          buildscript {
+              repositories { google(); mavenCentral() }
+              dependencies { classpath 'com.android.tools.build:gradle:8.2.2' }
           }
+          allprojects {
+              repositories { google(); mavenCentral() }
+          }
+          EOF
 
-          void loadProgress(void) {
-              u8 buf[8] = {0};
-              cardReadEeprom(0, buf, 8, 1);
-              if (buf[0] == 'S' && buf[1] == 'J' && buf[2] == 'Y' && buf[3] == '2') {
-                  if (buf[4] >= 1 && buf[4] <= 10) unlocked = buf[4];
+          cat << 'EOF' > app/build.gradle
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.seojungyoon.breakout'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.seojungyoon.breakout"
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release { minifyEnabled false }
               }
           }
+          EOF
 
-          const u16 font3x5[10] = {
-              0x7B6F, 0x2492, 0x73E7, 0x73CF, 0x5BC9,
-              0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF
-          };
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <application
+                  android:label="엄청난 서정윤깨기"
+                  android:icon="@drawable/app_icon"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <activity
+                      android:name=".MainActivity"
+                      android:screenOrientation="sensorLandscape"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
 
-          void drawBigDigit(u16* dst, int ox, int oy, int num) {
-              u16 bits = font3x5[num % 10];
-              for (int r = 0; r < 5; r++) {
-                  for (int c = 0; c < 3; c++) {
-                      if (bits & (1 << (14 - (r * 3 + c)))) {
-                          for (int dy = -1; dy <= 3; dy++) {
-                              for (int dx = -1; dx <= 3; dx++) {
-                                  int px = ox + c * 3 + dx, py = oy + r * 3 + dy;
-                                  if (px >= 0 && px < 256 && py >= 0 && py < 192) {
-                                      bool isCore = (dx >= 0 && dx < 3 && dy >= 0 && dy < 3);
-                                      if (isCore) dst[py * 256 + px] = RGB15(31, 31, 31) | BIT(15);
-                                      else if (dst[py * 256 + px] != (RGB15(31, 31, 31) | BIT(15)))
-                                          dst[py * 256 + px] = RGB15(0, 0, 0) | BIT(15);
+          cat << 'EOF' > app/src/main/java/com/seojungyoon/breakout/MainActivity.java
+          package com.seojungyoon.breakout;
+
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.content.res.AssetFileDescriptor;
+          import android.graphics.*;
+          import android.media.MediaPlayer;
+          import android.os.Bundle;
+          import android.view.*;
+          import java.io.InputStream;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              MediaPlayer mp;
+              GameView view;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  view = new GameView(this);
+                  setContentView(view);
+                  try {
+                      AssetFileDescriptor afd = getAssets().openFd("bgm_music");
+                      mp = new MediaPlayer();
+                      mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                      mp.setLooping(true);
+                      mp.prepare();
+                      mp.start();
+                  } catch (Exception ignored) {}
+              }
+
+              @Override protected void onPause() { super.onPause(); if (mp != null && mp.isPlaying()) mp.pause(); }
+              @Override protected void onResume() { super.onResume(); if (mp != null) mp.start(); }
+              @Override protected void onDestroy() { super.onDestroy(); if (mp != null) mp.release(); }
+
+              class GameView extends SurfaceView implements Runnable {
+                  Thread thread;
+                  volatile boolean running = false;
+                  int state = 0; // 0:포스터, 1:스테이지선택, 2:플레이, 3:승리, 4:패배
+                  int curStage = 1, unlocked = 1, lives = 3, endTimer = 0;
+                  float padX = 104f;
+                  boolean moveLeft = false, moveRight = false;
+                  int[][] bricks = new int[10][5];
+                  List<float[]> balls = new ArrayList<>();
+                  Map<String, Bitmap> imgs = new HashMap<>();
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  SharedPreferences prefs;
+
+                  public GameView(Activity ctx) {
+                      super(ctx);
+                      prefs = ctx.getSharedPreferences("sjy2", MODE_PRIVATE);
+                      unlocked = prefs.getInt("unlocked", 1);
+                      String[] names = {"poster","stage_bg","play_bg","win","lose","btn_open","btn_lock","paddle",
+                                        "brick1","brick1_ball","brick2","brick2_ball","side_l","side_r","dpad",
+                                        "st1","st2","st3","st4","st5","st6","st7","st8","st9","st10"};
+                      for (String n : names) {
+                          try (InputStream is = getAssets().open(n + ".png")) {
+                              imgs.put(n, BitmapFactory.decodeStream(is));
+                          } catch (Exception ignored) {}
+                      }
+                      thread = new Thread(this);
+                      running = true;
+                      thread.start();
+                  }
+
+                  void saveGame() {
+                      prefs.edit().putInt("unlocked", unlocked).apply();
+                  }
+
+                  void startStage(int st) {
+                      curStage = st; lives = 3; padX = 104f; moveLeft = false; moveRight = false; balls.clear();
+                      for (int r = 0; r < 10; r++)
+                          for (int c = 0; c < 5; c++)
+                              bricks[r][c] = (r >= 10 - st) ? 3 : 1;
+                      Random rnd = new Random();
+                      int placed = 0;
+                      while (placed < 5) {
+                          int rr = rnd.nextInt(10), cc = rnd.nextInt(5);
+                          if (bricks[rr][cc] == 1 || bricks[rr][cc] == 3) { bricks[rr][cc]++; placed++; }
+                      }
+                      balls.add(new float[]{padX + 20f, 164f, 0f, 0f, 1f});
+                      state = 2;
+                  }
+
+                  void launchBalls() {
+                      for (float[] b : balls) {
+                          if (b[4] > 0.5f) {
+                              b[4] = 0f;
+                              b[2] = (Math.random() < 0.5 ? 1.4f : -1.4f);
+                              b[3] = -2.2f;
+                          }
+                      }
+                  }
+
+                  @Override
+                  public boolean onTouchEvent(MotionEvent e) {
+                      float rx = e.getX() * 400f / getWidth();
+                      float ry = e.getY() * 192f / getHeight();
+                      int act = e.getActionMasked();
+
+                      if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                          moveLeft = false; moveRight = false;
+                          return true;
+                      }
+
+                      if (act == MotionEvent.ACTION_DOWN) {
+                          if (state == 0) { state = 1; return true; }
+                          if (state == 1) {
+                              int[] px = {28,84,140,196, 28,84,140,196, 84,140};
+                              int[] py = {18,18,18,18, 78,78,78,78, 138,138};
+                              for (int i = 0; i < unlocked; i++) {
+                                  float bx = 72f + px[i];
+                                  if (rx >= bx - 6 && rx <= bx + 38 && ry >= py[i] - 6 && ry <= py[i] + 38) {
+                                      startStage(i + 1); return true;
                                   }
                               }
+                          } else if (state == 3 || state == 4) {
+                              state = 0; return true;
                           }
                       }
-                  }
-              }
-          }
 
-          void drawBrickBlock(u16* dst, int bx, int by, const unsigned int* bmp) {
-              const u16* src = (const u16*)bmp;
-              for (int y = 0; y < 12; y++) {
-                  for (int x = 0; x < 24; x++) {
-                      dst[(by + y) * 256 + (bx + x)] = src[y * 24 + x] | BIT(15);
-                  }
-              }
-          }
-
-          void renderPlayTop(void) {
-              u16* mPtr = bgGetGfxPtr(bgM);
-              dmaCopy(play_bgBitmap, mPtr, 256 * 192 * 2);
-
-              const u16* sImg = (const u16*)stBmps[curStage - 1];
-              for (int y = 0; y < 120; y++) {
-                  for (int x = 0; x < 120; x++) {
-                      mPtr[(12 + y) * 256 + (68 + x)] = sImg[y * 120 + x] | BIT(15);
-                  }
-              }
-
-              for (int r = 0; r < 10; r++) {
-                  for (int c = 0; c < 5; c++) {
-                      int t = bricks[r][c];
-                      if (t == 0) continue;
-                      const unsigned int* bBmp = brick1Bitmap;
-                      if (t == 2) bBmp = brick1_ballBitmap;
-                      else if (t == 3) bBmp = brick2Bitmap;
-                      else if (t == 4) bBmp = brick2_ballBitmap;
-                      drawBrickBlock(mPtr, 68 + c * 24, 12 + r * 12, bBmp);
-                  }
-              }
-          }
-
-          void renderPlaySub(void) {
-              u16* sPtr = bgGetGfxPtr(bgS);
-              dmaCopy(posterBitmap, sPtr, 256 * 192 * 2);
-
-              for (int l = 0; l < lives; l++) {
-                  int cx = 36 + l * 18, cy = 80;
-                  for (int dy = -5; dy <= 5; dy++) {
-                      for (int dx = -5; dx <= 5; dx++) {
-                          int d2 = dx * dx + dy * dy;
-                          if (d2 <= 25) {
-                              u16 col = (d2 >= 14) ? RGB15(4, 4, 4) : RGB15(28, 28, 28);
-                              sPtr[(cy + dy) * 256 + (cx + dx)] = col | BIT(15);
-                          }
-                      }
-                  }
-              }
-
-              u16 boxCol = (saveFlash > 0) ? RGB15(0, 31, 0) : RGB15(2, 12, 28);
-              for (int y = 4; y < 26; y++) {
-                  for (int x = 204; x < 252; x++) {
-                      sPtr[y * 256 + x] = boxCol | BIT(15);
-                  }
-              }
-              if (curStage < 10) drawBigDigit(sPtr, 224, 8, curStage);
-              else { drawBigDigit(sPtr, 217, 8, 1); drawBigDigit(sPtr, 229, 8, 0); }
-          }
-
-          void renderTitleSub(void) {
-              u16* sPtr = bgGetGfxPtr(bgS);
-              dmaCopy(stage_bgBitmap, sPtr, 256 * 192 * 2);
-
-              int posX[10] = { 28, 84, 140, 196, 28, 84, 140, 196, 84, 140 };
-              int posY[10] = { 18, 18, 18, 18, 78, 78, 78, 78, 138, 138 };
-
-              for (int i = 0; i < 10; i++) {
-                  bool open = (i + 1 <= unlocked);
-                  const u16* icon = (const u16*)(open ? btn_openBitmap : btn_lockBitmap);
-                  for (int y = 0; y < 32; y++) {
-                      for (int x = 0; x < 32; x++) {
-                          sPtr[(posY[i] + y) * 256 + (posX[i] + x)] = icon[y * 32 + x] | BIT(15);
-                      }
-                  }
-                  if (open) {
-                      if (i + 1 < 10) drawBigDigit(sPtr, posX[i] + 12, posY[i] + 9, i + 1);
-                      else {
-                          drawBigDigit(sPtr, posX[i] + 5, posY[i] + 9, 1);
-                          drawBigDigit(sPtr, posX[i] + 17, posY[i] + 9, 0);
-                      }
-                  }
-              }
-          }
-
-          void spawnBall(float x, float y, float vx, float vy, bool stuck) {
-              for (int i = 0; i < MAX_BALLS; i++) {
-                  if (!balls[i].active) {
-                      balls[i].x = x; balls[i].y = y;
-                      balls[i].vx = vx; balls[i].vy = vy;
-                      balls[i].active = true; balls[i].stuck = stuck;
-                      return;
-                  }
-              }
-          }
-
-          void startStage(int st) {
-              curStage = st;
-              lives = 3;
-              padX = 104.0f;
-              memset(balls, 0, sizeof(balls));
-
-              for (int r = 0; r < 10; r++) {
-                  bool strongRow = (r >= 10 - st);
-                  for (int c = 0; c < 5; c++) {
-                      bricks[r][c] = strongRow ? 3 : 1;
-                  }
-              }
-
-              int placed = 0;
-              while (placed < 5) {
-                  int rr = rand() % 10;
-                  int cc = rand() % 5;
-                  if (bricks[rr][cc] == 1 || bricks[rr][cc] == 3) {
-                      bricks[rr][cc] += 1;
-                      placed++;
-                  }
-              }
-
-              spawnBall(padX + 20.0f, 164.0f, 0.0f, 0.0f, true);
-              state = STATE_PLAY;
-              renderPlayTop();
-              renderPlaySub();
-          }
-
-          void goTitle(void) {
-              state = STATE_TITLE;
-              dmaCopy(posterBitmap, bgGetGfxPtr(bgM), 256 * 192 * 2);
-              renderTitleSub();
-          }
-
-          int main(void) {
-              powerOn(POWER_ALL_2D);
-              loadProgress();
-
-              // maxmod 사운드 초기화 및 동굴이야기 BGM 재생 시작
-              mmInitDefaultMem((mm_addr)soundbank_bin);
-              mmLoadEffect(SFX_BGM_DS);
-              mm_sound_effect bgm = { { SFX_BGM_DS }, (int)(1.0f * (1 << 10)), 0, 255, 128 };
-              mmEffectEx(&bgm);
-
-              videoSetMode(MODE_5_2D);
-              vramSetBankA(VRAM_A_MAIN_BG);
-              vramSetBankB(VRAM_B_MAIN_SPRITE);
-              bgM = bgInit(3, BgType_Bmp16, BgSize_B16_256x256, 0, 0);
-
-              videoSetModeSub(MODE_5_2D);
-              vramSetBankC(VRAM_C_SUB_BG);
-              vramSetBankD(VRAM_D_SUB_SPRITE);
-              bgS = bgInitSub(3, BgType_Bmp16, BgSize_B16_256x256, 0, 0);
-
-              oamInit(&oamMain, SpriteMapping_Bmp_1D_128, false);
-              oamInit(&oamSub, SpriteMapping_Bmp_1D_128, false);
-
-              gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32, SpriteColorFormat_Bmp);
-              memset(gPad, 0, 64 * 32 * 2);
-              const u16* pSrc = (const u16*)paddleBitmap;
-              for (int y = 0; y < 12; y++) {
-                  for (int x = 0; x < 48; x++) {
-                      gPad[y * 64 + x] = pSrc[y * 48 + x];
-                  }
-              }
-
-              for (int i = 0; i < MAX_BALLS; i++) {
-                  gBallSpr[i] = oamAllocateGfx(&oamMain, SpriteSize_8x8, SpriteColorFormat_Bmp);
-                  for (int y = 0; y < 8; y++) {
-                      for (int x = 0; x < 8; x++) {
-                          int dx = x - 3, dy = y - 3;
-                          int d2 = dx * dx + dy * dy;
-                          if (d2 <= 12) gBallSpr[i][y * 8 + x] = ((d2 >= 7) ? RGB15(3, 3, 3) : RGB15(30, 30, 30)) | BIT(15);
-                          else gBallSpr[i][y * 8 + x] = 0;
-                      }
-                  }
-              }
-
-              goTitle();
-
-              while (pmMainLoop()) {
-                  scanKeys();
-                  u32 held = keysHeld();
-                  u32 down = keysDown();
-                  touchPosition touch;
-                  touchRead(&touch);
-
-                  // 152초(2분 32초)마다 BGM 처음부터 자동 반복 재생
-                  if (++bgmLoopTimer >= 60 * 152) {
-                      bgmLoopTimer = 0;
-                      mmEffectEx(&bgm);
-                  }
-
-                  if (saveFlash > 0) {
-                      saveFlash--;
-                      if (saveFlash == 0 && state == STATE_PLAY) renderPlaySub();
-                  }
-
-                  if (state == STATE_TITLE) {
-                      oamClear(&oamMain, 0, 20);
-                      int posX[10] = { 28, 84, 140, 196, 28, 84, 140, 196, 84, 140 };
-                      int posY[10] = { 18, 18, 18, 18, 78, 78, 78, 78, 138, 138 };
-
-                      if (down & KEY_TOUCH) {
-                          for (int i = 0; i < unlocked; i++) {
-                              if (touch.px >= posX[i] - 6 && touch.px <= posX[i] + 38 &&
-                                  touch.py >= posY[i] - 6 && touch.py <= posY[i] + 38) {
-                                  startStage(i + 1);
-                                  break;
+                      if (state == 2 && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE)) {
+                          moveLeft = false; moveRight = false;
+                          if (rx <= 74 && ry >= 130) {
+                              if (ry < 164 && rx >= 18 && rx <= 54) {
+                                  launchBalls();
+                              } else if (rx < 36) {
+                                  moveLeft = true;
+                              } else {
+                                  moveRight = true;
                               }
                           }
                       }
-                      if (down & KEY_A) startStage(unlocked);
+                      return true;
                   }
-                  else if (state == STATE_PLAY) {
-                      if ((down & KEY_SELECT) || ((down & KEY_TOUCH) && touch.px >= 200 && touch.py <= 26)) {
-                          saveProgress();
-                          renderPlaySub();
+
+                  @Override
+                  public void run() {
+                      while (running) {
+                          long t0 = System.currentTimeMillis();
+                          update();
+                          drawFrame();
+                          long dt = System.currentTimeMillis() - t0;
+                          if (dt < 16) try { Thread.sleep(16 - dt); } catch (Exception ignored) {}
                       }
+                  }
 
-                      if ((held & KEY_LEFT) && padX > 20.0f) padX -= 3.2f;
-                      if ((held & KEY_RIGHT) && padX < 188.0f) padX += 3.2f;
-
-                      if (down & KEY_UP) {
-                          for (int i = 0; i < MAX_BALLS; i++) {
-                              if (balls[i].active && balls[i].stuck) {
-                                  balls[i].stuck = false;
-                                  balls[i].vx = ((rand() % 2) ? 1.3f : -1.3f);
-                                  balls[i].vy = -2.1f;
-                              }
-                          }
+                  void update() {
+                      if (state == 3 || state == 4) {
+                          if (--endTimer <= 0) state = 0;
+                          return;
                       }
+                      if (state != 2) return;
 
-                      int activeCount = 0;
-                      bool boardDirty = false;
+                      if (moveLeft && padX > 20f) padX -= 3.2f;
+                      if (moveRight && padX < 188f) padX += 3.2f;
 
-                      for (int i = 0; i < MAX_BALLS; i++) {
-                          if (!balls[i].active) continue;
-                          activeCount++;
+                      List<float[]> spawned = new ArrayList<>();
+                      Iterator<float[]> it = balls.iterator();
+                      while (it.hasNext()) {
+                          float[] b = it.next();
+                          if (b[4] > 0.5f) { b[0] = padX + 20f; b[1] = 164f; continue; }
+                          b[0] += b[2]; b[1] += b[3];
+                          if (b[0] <= 20f) { b[0] = 20f; b[2] = -b[2]; }
+                          if (b[0] >= 228f) { b[0] = 228f; b[2] = -b[2]; }
+                          if (b[1] <= 4f) { b[1] = 4f; b[3] = -b[3]; }
 
-                          if (balls[i].stuck) {
-                              balls[i].x = padX + 20.0f;
-                              balls[i].y = 164.0f;
-                              continue;
+                          if (b[3] > 0 && b[1] + 7 >= 172f && b[1] <= 182f && b[0] + 7 >= padX && b[0] <= padX + 48f) {
+                              b[1] = 164f;
+                              b[2] = ((b[0] + 4f - (padX + 24f)) / 24f) * 2.2f;
+                              b[3] = -2.2f;
                           }
 
-                          balls[i].x += balls[i].vx;
-                          balls[i].y += balls[i].vy;
-
-                          if (balls[i].x <= 20.0f) { balls[i].x = 20.0f; balls[i].vx = -balls[i].vx; }
-                          if (balls[i].x >= 228.0f) { balls[i].x = 228.0f; balls[i].vx = -balls[i].vx; }
-                          if (balls[i].y <= 4.0f) { balls[i].y = 4.0f; balls[i].vy = -balls[i].vy; }
-
-                          if (balls[i].vy > 0 && balls[i].y + 7 >= 172.0f && balls[i].y <= 182.0f) {
-                              if (balls[i].x + 7 >= padX && balls[i].x <= padX + 48.0f) {
-                                  balls[i].y = 164.0f;
-                                  float hit = ((balls[i].x + 4.0f) - (padX + 24.0f)) / 24.0f;
-                                  balls[i].vx = hit * 2.2f;
-                                  balls[i].vy = -2.1f;
-                              }
-                          }
-
-                          int bcx = (int)(balls[i].x + 4.0f) - 68;
-                          int bcy = (int)(balls[i].y + 4.0f) - 12;
-                          if (bcx >= 0 && bcx < 120 && bcy >= 0 && bcy < 120) {
-                              int col = bcx / 24;
-                              int row = bcy / 12;
-                              int t = bricks[row][col];
+                          int cx = (int)(b[0] + 4f) - 68, cy = (int)(b[1] + 4f) - 12;
+                          if (cx >= 0 && cx < 120 && cy >= 0 && cy < 120) {
+                              int col = cx / 24, row = cy / 12, t = bricks[row][col];
                               if (t > 0) {
-                                  balls[i].vy = -balls[i].vy;
-                                  boardDirty = true;
+                                  b[3] = -b[3];
                                   if (t == 1) bricks[row][col] = 0;
-                                  else if (t == 2) { bricks[row][col] = 0; spawnBall(balls[i].x, balls[i].y, -balls[i].vx, 2.0f, false); }
+                                  else if (t == 2) { bricks[row][col] = 0; spawned.add(new float[]{b[0], b[1], -b[2], 2.0f, 0f}); }
                                   else if (t == 3) bricks[row][col] = 1;
                                   else if (t == 4) bricks[row][col] = 2;
                               }
                           }
-
-                          if (balls[i].y > 192.0f) {
-                              balls[i].active = false;
-                              activeCount--;
-                          }
+                          if (b[1] > 192f) it.remove();
                       }
-
-                      if (boardDirty) renderPlayTop();
+                      balls.addAll(spawned);
 
                       int remain = 0;
-                      for (int r = 0; r < 10; r++)
-                          for (int c = 0; c < 5; c++)
-                              if (bricks[r][c] > 0) remain++;
-
+                      for (int r = 0; r < 10; r++) for (int c = 0; c < 5; c++) if (bricks[r][c] > 0) remain++;
                       if (remain == 0) {
                           if (curStage == unlocked && unlocked < 10) unlocked++;
-                          saveProgress();
-                          if (curStage < 10) {
-                              startStage(curStage + 1);
-                          } else {
-                              state = STATE_WIN;
-                              timer = 3000;
-                              dmaCopy(winBitmap, bgGetGfxPtr(bgM), 256 * 192 * 2);
-                              oamClear(&oamMain, 0, 20);
-                          }
-                      } else if (activeCount == 0) {
-                          lives--;
-                          if (lives <= 0) {
-                              state = STATE_LOSE;
-                              timer = 3000;
-                              dmaCopy(loseBitmap, bgGetGfxPtr(bgM), 256 * 192 * 2);
-                              oamClear(&oamMain, 0, 20);
-                          } else {
-                              renderPlaySub();
-                              spawnBall(padX + 20.0f, 164.0f, 0.0f, 0.0f, true);
-                          }
+                          saveGame();
+                          if (curStage < 10) startStage(curStage + 1);
+                          else { state = 3; endTimer = 3000; }
+                      } else if (balls.isEmpty()) {
+                          if (--lives <= 0) { state = 4; endTimer = 3000; }
+                          else balls.add(new float[]{padX + 20f, 164f, 0f, 0f, 1f});
                       }
+                  }
 
-                      if (state == STATE_PLAY) {
-                          oamSet(&oamMain, 0, (int)padX, 172, 0, 15, SpriteSize_64x32, SpriteColorFormat_Bmp, gPad, -1, false, false, false, false, false);
-                          for (int i = 0; i < MAX_BALLS; i++) {
-                              if (balls[i].active) {
-                                  oamSet(&oamMain, i + 1, (int)balls[i].x, (int)balls[i].y, 0, 15, SpriteSize_8x8, SpriteColorFormat_Bmp, gBallSpr[i], -1, false, false, false, false, false);
-                              } else {
-                                  oamClear(&oamMain, i + 1, 1);
+                  void drawImg(Canvas c, String k, float l, float t, float r, float b) {
+                      Bitmap bm = imgs.get(k);
+                      if (bm != null) c.drawBitmap(bm, null, new RectF(l, t, r, b), p);
+                  }
+
+                  void drawFrame() {
+                      if (!getHolder().getSurface().isValid()) return;
+                      Canvas c = getHolder().lockCanvas();
+                      if (c == null) return;
+                      c.scale(getWidth() / 400f, getHeight() / 192f);
+                      c.drawColor(Color.rgb(0, 210, 0));
+                      drawImg(c, "side_l", 0, 0, 72, 192);
+                      drawImg(c, "side_r", 328, 0, 400, 192);
+
+                      if (state == 0) {
+                          drawImg(c, "poster", 72, 0, 328, 192);
+                      } else if (state == 1) {
+                          drawImg(c, "stage_bg", 72, 0, 328, 192);
+                          int[] px = {28,84,140,196, 28,84,140,196, 84,140};
+                          int[] py = {18,18,18,18, 78,78,78,78, 138,138};
+                          p.setTextAlign(Paint.Align.CENTER); p.setTextSize(16f);
+                          for (int i = 0; i < 10; i++) {
+                              boolean open = (i + 1 <= unlocked);
+                              drawImg(c, open ? "btn_open" : "btn_lock", 72 + px[i], py[i], 72 + px[i] + 32, py[i] + 32);
+                              if (open) {
+                                  p.setColor(Color.BLACK); c.drawText("" + (i + 1), 72 + px[i] + 17, py[i] + 23, p);
+                                  p.setColor(Color.WHITE); c.drawText("" + (i + 1), 72 + px[i] + 16, py[i] + 22, p);
                               }
                           }
+                      } else if (state == 2) {
+                          drawImg(c, "play_bg", 72, 0, 328, 192);
+                          drawImg(c, "st" + curStage, 140, 12, 260, 132);
+                          for (int r = 0; r < 10; r++) {
+                              for (int col = 0; col < 5; col++) {
+                                  int t = bricks[r][col];
+                                  if (t == 0) continue;
+                                  String bk = (t == 1) ? "brick1" : (t == 2 ? "brick1_ball" : (t == 3 ? "brick2" : "brick2_ball"));
+                                  drawImg(c, bk, 140 + col * 24, 12 + r * 12, 140 + (col + 1) * 24, 12 + (r + 1) * 12);
+                              }
+                          }
+                          drawImg(c, "paddle", 72 + padX, 172, 72 + padX + 48, 184);
+                          for (float[] b : balls) {
+                              p.setColor(Color.BLACK); c.drawCircle(72 + b[0] + 4, b[1] + 4, 4.2f, p);
+                              p.setColor(Color.LTGRAY); c.drawCircle(72 + b[0] + 4, b[1] + 4, 3.2f, p);
+                          }
+                          drawImg(c, "dpad", 8, 138, 64, 188);
+                          p.setColor(Color.BLACK); p.setTextAlign(Paint.Align.LEFT); p.setTextSize(22f);
+                          c.drawText("X" + lives, 362, 78, p);
+                      } else if (state == 3) {
+                          drawImg(c, "win", 72, 0, 328, 192);
+                      } else if (state == 4) {
+                          drawImg(c, "lose", 72, 0, 328, 192);
                       }
+                      getHolder().unlockCanvasAndPost(c);
                   }
-                  else {
-                      oamClear(&oamMain, 0, 20);
-                      if (--timer <= 0 || (down & KEY_START)) goTitle();
-                  }
-
-                  swiWaitForVBlank();
-                  oamUpdate(&oamMain);
               }
-              return 0;
           }
           EOF
 
-          cd ds_project
-          sed -i 's|-lnds9|-lmm9 -lnds9|' Makefile
+      - name: Build Debug APK
+        run: |
+          gradle wrapper --gradle-version 8.5
+          ./gradlew assembleDebug
 
-          ICON_FILE=$(find .. -maxdepth 2 -iname "*icon*.png" -not -path '*/.*' -not -path '../ds_project*' | head -n 1)
-          if [ -n "$ICON_FILE" ]; then
-            cp "$ICON_FILE" icon.png
-            sed -i '1i ICON := $(TOPDIR)/icon.png' Makefile
-          fi
-          make
-          cp *.nds ../seojungyoon_breakout.nds
-          cd ..
-
-          python3 - << 'PYEOF'
-          import os, struct
-          nds_path = 'seojungyoon_breakout.nds'
-          with open(nds_path, 'rb') as f: nds = bytearray(f.read())
-          banner_offset = struct.unpack_from('<I', nds, 0x68)[0]
-          title_str = "Seo Jeong yun Breakout\n10-Stage Brick Breaker\nSeo Jung yoon Company"
-          title_bytes = title_str.encode('utf-16le')[:254].ljust(256, b'\x00')
-          for lang in range(6):
-              off = banner_offset + 0x240 + lang * 0x100
-              if off + 256 <= len(nds): nds[off:off+256] = title_bytes
-          def crc16(buf):
-              crc = 0xFFFF
-              for b in buf:
-                  crc ^= b
-                  for _ in range(8): crc = ((crc >> 1) ^ 0xA001) if (crc & 1) else (crc >> 1)
-              return crc
-          struct.pack_into('<H', nds, banner_offset + 0x02, crc16(nds[banner_offset + 0x20 : banner_offset + 0x840]))
-          with open(nds_path, 'wb') as f: f.write(nds)
-          PYEOF
-
-      - name: Upload NDS File
+      - name: Upload APK
         uses: actions/upload-artifact@v5
         with:
-          name: seojungyoon-breakout-rom
-          path: seojungyoon_breakout.nds
+          name: seojungyoon-breakout-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

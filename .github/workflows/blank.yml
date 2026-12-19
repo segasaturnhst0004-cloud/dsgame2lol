@@ -15,7 +15,6 @@ jobs:
           export DEVKITARM=${DEVKITPRO}/devkitARM
           export PATH=${DEVKITARM}/bin:${DEVKITPRO}/tools/bin:$PATH
 
-          # 0. 모든 이미지 규격을 DS 전용 해상도로 오차 없이 변환
           python3 - << 'PYEOF'
           import os, zlib, struct
 
@@ -157,14 +156,13 @@ jobs:
           Ball balls[MAX_BALLS];
 
           int bgM, bgS;
-          u16 *gBtnOpen, *gBtnLock, *gPad, *gBallSpr[MAX_BALLS];
+          u16 *gPad, *gBallSpr[MAX_BALLS];
 
           const unsigned int* stBmps[10] = {
               st1Bitmap, st2Bitmap, st3Bitmap, st4Bitmap, st5Bitmap,
               st6Bitmap, st7Bitmap, st8Bitmap, st9Bitmap, st10Bitmap
           };
 
-          // 레트로아크 & DSi 실기 호환 표준 DS 카트리지 세이브
           void saveProgress(void) {
               u8 buf[8] = { 'S', 'J', 'Y', '2', (u8)unlocked, 0, 0, 0 };
               cardWriteEeprom(0, buf, 8, 1);
@@ -179,22 +177,26 @@ jobs:
               }
           }
 
-          // 3x5 도트 숫자 그리기 (스테이지 번호 1~10 및 SAVE 표시)
           const u16 font3x5[10] = {
               0x7B6F, 0x2492, 0x73E7, 0x73CF, 0x5BC9,
               0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF
           };
 
-          void drawDigit(u16* dst, int ox, int oy, int num, u16 col) {
+          // 검은 테두리가 있는 굵고 선명한 3x3 확대 숫자 출력
+          void drawBigDigit(u16* dst, int ox, int oy, int num) {
               u16 bits = font3x5[num % 10];
               for (int r = 0; r < 5; r++) {
                   for (int c = 0; c < 3; c++) {
                       if (bits & (1 << (14 - (r * 3 + c)))) {
-                          for (int dy = 0; dy < 2; dy++) {
-                              for (int dx = 0; dx < 2; dx++) {
-                                  int px = ox + c * 2 + dx, py = oy + r * 2 + dy;
-                                  if (px >= 0 && px < 256 && py >= 0 && py < 192)
-                                      dst[py * 256 + px] = col | BIT(15);
+                          for (int dy = -1; dy <= 3; dy++) {
+                              for (int dx = -1; dx <= 3; dx++) {
+                                  int px = ox + c * 3 + dx, py = oy + r * 3 + dy;
+                                  if (px >= 0 && px < 256 && py >= 0 && py < 192) {
+                                      bool isCore = (dx >= 0 && dx < 3 && dy >= 0 && dy < 3);
+                                      if (isCore) dst[py * 256 + px] = RGB15(31, 31, 31) | BIT(15);
+                                      else if (dst[py * 256 + px] != (RGB15(31, 31, 31) | BIT(15)))
+                                          dst[py * 256 + px] = RGB15(0, 0, 0) | BIT(15);
+                                  }
                               }
                           }
                       }
@@ -211,7 +213,6 @@ jobs:
               }
           }
 
-          // 상단 256x192 배경 + 중앙 120x120 스테이지 배경 + 벽돌 50칸 렌더링
           void renderPlayTop(void) {
               u16* mPtr = bgGetGfxPtr(bgM);
               dmaCopy(play_bgBitmap, mPtr, 256 * 192 * 2);
@@ -236,12 +237,10 @@ jobs:
               }
           }
 
-          // 하단 포스터 빈 공간에 남은 라이프(공 아이콘) 및 세이브 버튼 표시
           void renderPlaySub(void) {
               u16* sPtr = bgGetGfxPtr(bgS);
               dmaCopy(posterBitmap, sPtr, 256 * 192 * 2);
 
-              // 제목과 부제 사이 하늘 빈 공간(y: 78)에 라이프 공 아이콘 그리기
               for (int l = 0; l < lives; l++) {
                   int cx = 36 + l * 18, cy = 80;
                   for (int dy = -5; dy <= 5; dy++) {
@@ -255,21 +254,20 @@ jobs:
                   }
               }
 
-              // 우측 하단 SAVE 터치 버튼 박스 (x: 204~250, y: 4~22)
               u16 boxCol = (saveFlash > 0) ? RGB15(0, 31, 0) : RGB15(2, 12, 28);
-              for (int y = 4; y < 22; y++) {
+              for (int y = 4; y < 26; y++) {
                   for (int x = 204; x < 252; x++) {
                       sPtr[y * 256 + x] = boxCol | BIT(15);
                   }
               }
-              drawDigit(sPtr, 224, 8, curStage, RGB15(31, 31, 31));
+              if (curStage < 10) drawBigDigit(sPtr, 224, 8, curStage);
+              else { drawBigDigit(sPtr, 217, 8, 1); drawBigDigit(sPtr, 229, 8, 0); }
           }
 
           void renderTitleSub(void) {
               u16* sPtr = bgGetGfxPtr(bgS);
               dmaCopy(stage_bgBitmap, sPtr, 256 * 192 * 2);
 
-              // 10개 스테이지 칸 좌표 (1~4: 윗줄, 5~8: 가운데줄, 9~10: 아랫줄)
               int posX[10] = { 28, 84, 140, 196, 28, 84, 140, 196, 84, 140 };
               int posY[10] = { 18, 18, 18, 18, 78, 78, 78, 78, 138, 138 };
 
@@ -282,10 +280,10 @@ jobs:
                       }
                   }
                   if (open) {
-                      if (i + 1 < 10) drawDigit(sPtr, posX[i] + 13, posY[i] + 11, i + 1, RGB15(31, 31, 31));
+                      if (i + 1 < 10) drawBigDigit(sPtr, posX[i] + 12, posY[i] + 9, i + 1);
                       else {
-                          drawDigit(sPtr, posX[i] + 8, posY[i] + 11, 1, RGB15(31, 31, 31));
-                          drawDigit(sPtr, posX[i] + 17, posY[i] + 11, 0, RGB15(31, 31, 31));
+                          drawBigDigit(sPtr, posX[i] + 5, posY[i] + 9, 1);
+                          drawBigDigit(sPtr, posX[i] + 17, posY[i] + 9, 0);
                       }
                   }
               }
@@ -308,7 +306,6 @@ jobs:
               padX = 104.0f;
               memset(balls, 0, sizeof(balls));
 
-              // 1. 기본 일반 벽돌(1) 채우기 + 아래(맨 앞줄)부터 st줄만큼 쌘 벽돌(3) 설정
               for (int r = 0; r < 10; r++) {
                   bool strongRow = (r >= 10 - st);
                   for (int c = 0; c < 5; c++) {
@@ -316,7 +313,6 @@ jobs:
                   }
               }
 
-              // 2. 랜덤 5칸에 공 벽돌 속성 부여 (쌘 벽돌 위치면 쌘 공 벽돌 4, 일반이면 공 벽돌 2)
               int placed = 0;
               while (placed < 5) {
                   int rr = rand() % 10;
@@ -356,8 +352,8 @@ jobs:
               oamInit(&oamMain, SpriteMapping_Bmp_1D_128, false);
               oamInit(&oamSub, SpriteMapping_Bmp_1D_128, false);
 
-              gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32 SpriteColorFormat_Bmp);
-              memset(gPad, 0, 64 * 16 * 2);
+              gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32, SpriteColorFormat_Bmp);
+              memset(gPad, 0, 64 * 32 * 2);
               const u16* pSrc = (const u16*)paddleBitmap;
               for (int y = 0; y < 12; y++) {
                   for (int x = 0; x < 48; x++) {
@@ -408,17 +404,14 @@ jobs:
                       if (down & KEY_A) startStage(unlocked);
                   }
                   else if (state == STATE_PLAY) {
-                      // 세이브 버튼 터치 또는 SELECT 키로 즉시 저장
                       if ((down & KEY_SELECT) || ((down & KEY_TOUCH) && touch.px >= 200 && touch.py <= 26)) {
                           saveProgress();
                           renderPlaySub();
                       }
 
-                      // 십자키 좌우 이동
                       if ((held & KEY_LEFT) && padX > 20.0f) padX -= 3.2f;
                       if ((held & KEY_RIGHT) && padX < 188.0f) padX += 3.2f;
 
-                      // 십자키 위(UP)를 누르면 패들 위 대기 중인 공 발사
                       if (down & KEY_UP) {
                           for (int i = 0; i < MAX_BALLS; i++) {
                               if (balls[i].active && balls[i].stuck) {
@@ -445,12 +438,10 @@ jobs:
                           balls[i].x += balls[i].vx;
                           balls[i].y += balls[i].vy;
 
-                          // 플레이 영역 좌우 벽 반사 (x: 20 ~ 236)
                           if (balls[i].x <= 20.0f) { balls[i].x = 20.0f; balls[i].vx = -balls[i].vx; }
                           if (balls[i].x >= 228.0f) { balls[i].x = 228.0f; balls[i].vx = -balls[i].vx; }
                           if (balls[i].y <= 4.0f) { balls[i].y = 4.0f; balls[i].vy = -balls[i].vy; }
 
-                          // 패들 충돌 판정 (y: 172)
                           if (balls[i].vy > 0 && balls[i].y + 7 >= 172.0f && balls[i].y <= 182.0f) {
                               if (balls[i].x + 7 >= padX && balls[i].x <= padX + 48.0f) {
                                   balls[i].y = 164.0f;
@@ -460,7 +451,6 @@ jobs:
                               }
                           }
 
-                          // 벽돌 충돌 판정 (x: 68~188, y: 12~132)
                           int bcx = (int)(balls[i].x + 4.0f) - 68;
                           int bcy = (int)(balls[i].y + 4.0f) - 12;
                           if (bcx >= 0 && bcx < 120 && bcy >= 0 && bcy < 120) {
@@ -491,7 +481,6 @@ jobs:
 
                       if (boardDirty) renderPlayTop();
 
-                      // 남은 벽돌 개수 확인
                       int remain = 0;
                       for (int r = 0; r < 10; r++)
                           for (int c = 0; c < 5; c++)

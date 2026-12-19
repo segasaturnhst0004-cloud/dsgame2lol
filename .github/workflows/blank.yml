@@ -356,7 +356,7 @@ jobs:
               oamInit(&oamMain, SpriteMapping_Bmp_1D_128, false);
               oamInit(&oamSub, SpriteMapping_Bmp_1D_128, false);
 
-              gPad = oamAllocateGfx(&oamMain, SpriteSize_64x16, SpriteColorFormat_Bmp);
+              gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32 SpriteColorFormat_Bmp);
               memset(gPad, 0, 64 * 16 * 2);
               const u16* pSrc = (const u16*)paddleBitmap;
               for (int y = 0; y < 12; y++) {
@@ -522,7 +522,7 @@ jobs:
                       }
 
                       if (state == STATE_PLAY) {
-                          oamSet(&oamMain, 0, (int)padX, 172, 0, 15, SpriteSize_64x16, SpriteColorFormat_Bmp, gPad, -1, false, false, false, false, false);
+                          oamSet(&oamMain, 0, (int)padX, 172, 0, 15, SpriteSize_64x32, SpriteColorFormat_Bmp, gPad, -1, false, false, false, false, false);
                           for (int i = 0; i < MAX_BALLS; i++) {
                               if (balls[i].active) {
                                   oamSet(&oamMain, i + 1, (int)balls[i].x, (int)balls[i].y, 0, 15, SpriteSize_8x8, SpriteColorFormat_Bmp, gBallSpr[i], -1, false, false, false, false, false);

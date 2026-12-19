@@ -1,0 +1,344 @@
+name: Build Android APK
+on: [push]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17 and Android SDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generate Android App Project
+        run: |
+          mkdir -p app/src/main/assets app/src/main/res/drawable app/src/main/java/com/seojungyoon/breakout
+
+          # 이미지 및 BGM 에셋 복사
+          cp *.png app/src/main/assets/
+          BGM_FILE=$(find . -maxdepth 1 \( -iname "*bgm*.mp3" -o -iname "*bgm*.ogg" -o -iname "*bgm*.wav" \) | head -n 1)
+          if [ -n "$BGM_FILE" ]; then
+            cp "$BGM_FILE" app/src/main/assets/bgm_music
+          fi
+
+          if [ -f "app_icon.png" ]; then
+            cp app_icon.png app/src/main/res/drawable/app_icon.png
+          else
+            cp poster.png app/src/main/res/drawable/app_icon.png
+          fi
+
+          cat << 'EOF' > settings.gradle
+          rootProject.name = "SeojungyoonBreakout"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          buildscript {
+              repositories { google(); mavenCentral() }
+              dependencies { classpath 'com.android.tools.build:gradle:8.2.2' }
+          }
+          allprojects {
+              repositories { google(); mavenCentral() }
+          }
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.seojungyoon.breakout'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.seojungyoon.breakout"
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release { minifyEnabled false }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+              <application
+                  android:label="엄청난 서정윤깨기"
+                  android:icon="@drawable/app_icon"
+                  android:hardwareAccelerated="true"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <activity
+                      android:name=".MainActivity"
+                      android:screenOrientation="sensorLandscape"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/seojungyoon/breakout/MainActivity.java
+          package com.seojungyoon.breakout;
+
+          import android.app.Activity;
+          import android.content.SharedPreferences;
+          import android.content.res.AssetFileDescriptor;
+          import android.graphics.*;
+          import android.media.MediaPlayer;
+          import android.os.Bundle;
+          import android.view.*;
+          import java.io.InputStream;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              MediaPlayer mp;
+              GameView view;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  view = new GameView(this);
+                  setContentView(view);
+                  try {
+                      AssetFileDescriptor afd = getAssets().openFd("bgm_music");
+                      mp = new MediaPlayer();
+                      mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                      mp.setLooping(true);
+                      mp.prepare();
+                      mp.start();
+                  } catch (Exception ignored) {}
+              }
+
+              @Override protected void onPause() { super.onPause(); if (mp != null && mp.isPlaying()) mp.pause(); }
+              @Override protected void onResume() { super.onResume(); if (mp != null) mp.start(); }
+              @Override protected void onDestroy() { super.onDestroy(); if (mp != null) mp.release(); }
+
+              class GameView extends SurfaceView implements Runnable {
+                  Thread thread;
+                  volatile boolean running = false;
+                  int state = 0; // 0:포스터, 1:스테이지선택, 2:플레이, 3:승리, 4:패배
+                  int curStage = 1, unlocked = 1, lives = 3, endTimer = 0, saveFlash = 0;
+                  float padX = 104f;
+                  int[][] bricks = new int[10][5];
+                  List<float[]> balls = new ArrayList<>();
+                  Map<String, Bitmap> imgs = new HashMap<>();
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  SharedPreferences prefs;
+
+                  public GameView(Activity ctx) {
+                      super(ctx);
+                      prefs = ctx.getSharedPreferences("sjy2", MODE_PRIVATE);
+                      unlocked = prefs.getInt("unlocked", 1);
+                      String[] names = {"poster","stage_bg","play_bg","win","lose","btn_open","btn_lock","paddle",
+                                        "brick1","brick1_ball","brick2","brick2_ball","side_l","side_r","save_btn",
+                                        "st1","st2","st3","st4","st5","st6","st7","st8","st9","st10"};
+                      for (String n : names) {
+                          try (InputStream is = getAssets().open(n + ".png")) {
+                              imgs.put(n, BitmapFactory.decodeStream(is));
+                          } catch (Exception ignored) {}
+                      }
+                      thread = new Thread(this);
+                      running = true;
+                      thread.start();
+                  }
+
+                  void saveGame() {
+                      prefs.edit().putInt("unlocked", unlocked).apply();
+                      saveFlash = 45;
+                  }
+
+                  void startStage(int st) {
+                      curStage = st; lives = 3; padX = 104f; balls.clear();
+                      for (int r = 0; r < 10; r++)
+                          for (int c = 0; c < 5; c++)
+                              bricks[r][c] = (r >= 10 - st) ? 3 : 1;
+                      Random rnd = new Random();
+                      int placed = 0;
+                      while (placed < 5) {
+                          int rr = rnd.nextInt(10), cc = rnd.nextInt(5);
+                          if (bricks[rr][cc] == 1 || bricks[rr][cc] == 3) { bricks[rr][cc]++; placed++; }
+                      }
+                      balls.add(new float[]{padX + 20f, 164f, 0f, 0f, 1f}); // x, y, vx, vy, stuck
+                      state = 2;
+                  }
+
+                  @Override
+                  public boolean onTouchEvent(MotionEvent e) {
+                      float rx = e.getX() * 400f / getWidth();
+                      float ry = e.getY() * 192f / getHeight();
+                      int act = e.getAction();
+
+                      if (act == MotionEvent.ACTION_DOWN) {
+                          if (state == 0) { state = 1; return true; }
+                          if (state == 1) {
+                              int[] px = {28,84,140,196, 28,84,140,196, 84,140};
+                              int[] py = {18,18,18,18, 78,78,78,78, 138,138};
+                              for (int i = 0; i < unlocked; i++) {
+                                  float bx = 72f + px[i];
+                                  if (rx >= bx - 6 && rx <= bx + 38 && ry >= py[i] - 6 && ry <= py[i] + 38) {
+                                      startStage(i + 1); return true;
+                                  }
+                              }
+                          } else if (state == 2) {
+                              if (rx <= 72 && ry >= 145) { saveGame(); return true; }
+                              for (float[] b : balls) {
+                                  if (b[4] > 0.5f) { b[4] = 0f; b[2] = (Math.random() < 0.5 ? 1.4f : -1.4f); b[3] = -2.2f; }
+                              }
+                          } else if (state == 3 || state == 4) {
+                              state = 0; return true;
+                          }
+                      }
+                      if (state == 2 && (act == MotionEvent.ACTION_DOWN || act == MotionEvent.ACTION_MOVE)) {
+                          float localX = rx - 72f - 24f;
+                          padX = Math.max(20f, Math.min(188f, localX));
+                      }
+                      return true;
+                  }
+
+                  @Override
+                  public void run() {
+                      while (running) {
+                          long t0 = System.currentTimeMillis();
+                          update();
+                          drawFrame();
+                          long dt = System.currentTimeMillis() - t0;
+                          if (dt < 16) try { Thread.sleep(16 - dt); } catch (Exception ignored) {}
+                      }
+                  }
+
+                  void update() {
+                      if (saveFlash > 0) saveFlash--;
+                      if (state == 3 || state == 4) {
+                          if (--endTimer <= 0) state = 0;
+                          return;
+                      }
+                      if (state != 2) return;
+
+                      List<float[]> spawned = new ArrayList<>();
+                      Iterator<float[]> it = balls.iterator();
+                      while (it.hasNext()) {
+                          float[] b = it.next();
+                          if (b[4] > 0.5f) { b[0] = padX + 20f; b[1] = 164f; continue; }
+                          b[0] += b[2]; b[1] += b[3];
+                          if (b[0] <= 20f) { b[0] = 20f; b[2] = -b[2]; }
+                          if (b[0] >= 228f) { b[0] = 228f; b[2] = -b[2]; }
+                          if (b[1] <= 4f) { b[1] = 4f; b[3] = -b[3]; }
+
+                          if (b[3] > 0 && b[1] + 7 >= 172f && b[1] <= 182f && b[0] + 7 >= padX && b[0] <= padX + 48f) {
+                              b[1] = 164f;
+                              b[2] = ((b[0] + 4f - (padX + 24f)) / 24f) * 2.2f;
+                              b[3] = -2.2f;
+                          }
+
+                          int cx = (int)(b[0] + 4f) - 68, cy = (int)(b[1] + 4f) - 12;
+                          if (cx >= 0 && cx < 120 && cy >= 0 && cy < 120) {
+                              int col = cx / 24, row = cy / 12, t = bricks[row][col];
+                              if (t > 0) {
+                                  b[3] = -b[3];
+                                  if (t == 1) bricks[row][col] = 0;
+                                  else if (t == 2) { bricks[row][col] = 0; spawned.add(new float[]{b[0], b[1], -b[2], 2.0f, 0f}); }
+                                  else if (t == 3) bricks[row][col] = 1;
+                                  else if (t == 4) bricks[row][col] = 2;
+                              }
+                          }
+                          if (b[1] > 192f) it.remove();
+                      }
+                      balls.addAll(spawned);
+
+                      int remain = 0;
+                      for (int r = 0; r < 10; r++) for (int c = 0; c < 5; c++) if (bricks[r][c] > 0) remain++;
+                      if (remain == 0) {
+                          if (curStage == unlocked && unlocked < 10) unlocked++;
+                          saveGame();
+                          if (curStage < 10) startStage(curStage + 1);
+                          else { state = 3; endTimer = 3000; }
+                      } else if (balls.isEmpty()) {
+                          if (--lives <= 0) { state = 4; endTimer = 3000; }
+                          else balls.add(new float[]{padX + 20f, 164f, 0f, 0f, 1f});
+                      }
+                  }
+
+                  void drawImg(Canvas c, String k, float l, float t, float r, float b) {
+                      Bitmap bm = imgs.get(k);
+                      if (bm != null) c.drawBitmap(bm, null, new RectF(l, t, r, b), p);
+                  }
+
+                  void drawFrame() {
+                      if (!getHolder().getSurface().isValid()) return;
+                      Canvas c = getHolder().lockCanvas();
+                      if (c == null) return;
+                      c.scale(getWidth() / 400f, getHeight() / 192f);
+                      c.drawColor(Color.rgb(0, 210, 0));
+                      drawImg(c, "side_l", 0, 0, 72, 192);
+                      drawImg(c, "side_r", 328, 0, 400, 192);
+
+                      if (state == 0) {
+                          drawImg(c, "poster", 72, 0, 328, 192);
+                      } else if (state == 1) {
+                          drawImg(c, "stage_bg", 72, 0, 328, 192);
+                          int[] px = {28,84,140,196, 28,84,140,196, 84,140};
+                          int[] py = {18,18,18,18, 78,78,78,78, 138,138};
+                          p.setTextAlign(Paint.Align.CENTER); p.setTextSize(16f);
+                          for (int i = 0; i < 10; i++) {
+                              boolean open = (i + 1 <= unlocked);
+                              drawImg(c, open ? "btn_open" : "btn_lock", 72 + px[i], py[i], 72 + px[i] + 32, py[i] + 32);
+                              if (open) {
+                                  p.setColor(Color.BLACK); c.drawText("" + (i + 1), 72 + px[i] + 17, py[i] + 23, p);
+                                  p.setColor(Color.WHITE); c.drawText("" + (i + 1), 72 + px[i] + 16, py[i] + 22, p);
+                              }
+                          }
+                      } else if (state == 2) {
+                          drawImg(c, "play_bg", 72, 0, 328, 192);
+                          drawImg(c, "st" + curStage, 140, 12, 260, 132);
+                          for (int r = 0; r < 10; r++) {
+                              for (int col = 0; col < 5; col++) {
+                                  int t = bricks[r][col];
+                                  if (t == 0) continue;
+                                  String bk = (t == 1) ? "brick1" : (t == 2 ? "brick1_ball" : (t == 3 ? "brick2" : "brick2_ball"));
+                                  drawImg(c, bk, 140 + col * 24, 12 + r * 12, 140 + (col + 1) * 24, 12 + (r + 1) * 12);
+                              }
+                          }
+                          drawImg(c, "paddle", 72 + padX, 172, 72 + padX + 48, 184);
+                          for (float[] b : balls) {
+                              p.setColor(Color.BLACK); c.drawCircle(72 + b[0] + 4, b[1] + 4, 4.2f, p);
+                              p.setColor(Color.LTGRAY); c.drawCircle(72 + b[0] + 4, b[1] + 4, 3.2f, p);
+                          }
+                          drawImg(c, "save_btn", 12, 152, 60, 184);
+                          if (saveFlash > 0) {
+                              p.setColor(Color.YELLOW); p.setTextSize(11f);
+                              c.drawText("SAVED!", 36, 148, p);
+                          }
+                          p.setColor(Color.BLACK); p.setTextAlign(Paint.Align.LEFT); p.setTextSize(22f);
+                          c.drawText("X" + lives, 362, 78, p);
+                      } else if (state == 3) {
+                          drawImg(c, "win", 72, 0, 328, 192);
+                      } else if (state == 4) {
+                          drawImg(c, "lose", 72, 0, 328, 192);
+                      }
+                      getHolder().unlockCanvasAndPost(c);
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: |
+          gradle wrapper --gradle-version 8.5
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: seojungyoon-breakout-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

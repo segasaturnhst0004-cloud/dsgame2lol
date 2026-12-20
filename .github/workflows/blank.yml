@@ -108,6 +108,8 @@ jobs:
 
           cat << 'EOF' > ds_project/source/main.c
           #include <nds.h>
+          #include <fat.h>
+          #include <stdio.h>
           #include <stdlib.h>
           #include <string.h>
           #include "poster.h"
@@ -150,6 +152,7 @@ jobs:
           int lives = 3;
           int timer = 0;
           int saveFlash = 0;
+          bool hasFat = false;
           float padX = 104.0f;
 
           int bricks[10][5];
@@ -164,16 +167,27 @@ jobs:
           };
 
           void saveProgress(void) {
-              u8 buf[8] = { 'S', 'J', 'Y', '2', (u8)unlocked, 0, 0, 0 };
-              cardWriteEeprom(0, buf, 8, 1);
+              if (hasFat) {
+                  FILE* f = fopen("fat:/sjy_breakout.sav", "wb");
+                  if (f) {
+                      u8 buf[8] = { 'S', 'J', 'Y', '2', (u8)unlocked, 0, 0, 0 };
+                      fwrite(buf, 1, 8, f);
+                      fclose(f);
+                  }
+              }
               saveFlash = 45;
           }
 
           void loadProgress(void) {
-              u8 buf[8] = {0};
-              cardReadEeprom(0, buf, 8, 1);
-              if (buf[0] == 'S' && buf[1] == 'J' && buf[2] == 'Y' && buf[3] == '2') {
-                  if (buf[4] >= 1 && buf[4] <= 10) unlocked = buf[4];
+              if (!hasFat) return;
+              FILE* f = fopen("fat:/sjy_breakout.sav", "rb");
+              if (f) {
+                  u8 buf[8] = {0};
+                  fread(buf, 1, 8, f);
+                  fclose(f);
+                  if (buf[0] == 'S' && buf[1] == 'J' && buf[2] == 'Y' && buf[3] == '2') {
+                      if (buf[4] >= 1 && buf[4] <= 10) unlocked = buf[4];
+                  }
               }
           }
 
@@ -336,7 +350,6 @@ jobs:
 
           int main(void) {
               powerOn(POWER_ALL_2D);
-              loadProgress();
 
               videoSetMode(MODE_5_2D);
               vramSetBankA(VRAM_A_MAIN_BG);
@@ -350,6 +363,9 @@ jobs:
 
               oamInit(&oamMain, SpriteMapping_Bmp_1D_128, false);
               oamInit(&oamSub, SpriteMapping_Bmp_1D_128, false);
+
+              hasFat = fatInitDefault();
+              loadProgress();
 
               gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32, SpriteColorFormat_Bmp);
               memset(gPad, 0, 64 * 32 * 2);
@@ -530,7 +546,7 @@ jobs:
           ICON_FILE=$(find .. -maxdepth 2 -iname "*icon*.png" -not -path '*/.*' -not -path '../ds_project*' | head -n 1)
           if [ -n "$ICON_FILE" ]; then
             cp "$ICON_FILE" icon.png
-            sed -i '1i ICON := $(TOPDIR)/icon.png' Makefile
+            echo 'ICON := $(CURDIR)/icon.png' >> Makefile
           fi
           make
           cp *.nds ../seojungyoon_breakout.nds
@@ -551,6 +567,8 @@ jobs:
               for b in buf:
                   crc ^= b
                   for _ in range(8): crc = ((crc >> 1) ^ 0xA001) if (crc & 1) else (crc >> 1)
+              return crc
+
               return crc
           struct.pack_into('<H', nds, banner_offset + 0x02, crc16(nds[banner_offset + 0x20 : banner_offset + 0x840]))
           with open(nds_path, 'wb') as f: f.write(nds)

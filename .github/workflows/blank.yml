@@ -9,7 +9,7 @@ jobs:
       options: --user root
     steps:
       - uses: actions/checkout@v5
-      - name: Build Clean NDS Breakout Game
+      - name: Build Clean REAL NDS Breakout Game
         run: |
           export DEVKITPRO=/opt/devkitpro
           export DEVKITARM=${DEVKITPRO}/devkitARM
@@ -364,8 +364,8 @@ jobs:
               oamInit(&oamMain, SpriteMapping_Bmp_1D_128, false);
               oamInit(&oamSub, SpriteMapping_Bmp_1D_128, false);
 
-              hasFat = fatInitDefault();
-              loadProgress();
+              // hasFat = fatInitDefault();
+              // loadProgress();
 
               gPad = oamAllocateGfx(&oamMain, SpriteSize_64x32, SpriteColorFormat_Bmp);
               memset(gPad, 0, 64 * 32 * 2);

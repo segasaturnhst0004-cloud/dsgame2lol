@@ -543,6 +543,7 @@ jobs:
           EOF
 
           cd ds_project
+          sed -i 's/-lnds9/-lfat -lnds9/g' Makefile
           ICON_FILE=$(find .. -maxdepth 2 -iname "*icon*.png" -not -path '*/.*' -not -path '../ds_project*' | head -n 1)
           if [ -n "$ICON_FILE" ]; then
             cp "$ICON_FILE" icon.png
